@@ -326,10 +326,11 @@
   // 30秒ごと: 列車位置は分単位で変わるので十分細かく、Workers無料枠(1日10万回)にも収まる(1日2,880回)
   var TRAIN_INTERVAL = 30 * 1000;
   // 駅(ホーム)までの歩行時間。利用者の申告(2026-11-11): 早めに歩いて13分、ゆっくり歩いて17分。
-  var WALK_FAST = 13;     // 分。早めに歩く場合
-  var WALK_SLOW = 17;     // 分。ゆっくり歩く場合
-  var MARGIN_DEFAULT = 2; // 分。東西線は全列車10両なので、副都心線版で仮置きした10両の余裕(2分)をそのまま使う
-  var MARGIN_BY_CARS = { 8: 1, 10: 2 };
+  var WALK_FAST = 12;     // 分。速足(利用者の申告 2026-11-16)
+  var WALK_SLOW = 16;     // 分。ゆっくり(利用者の申告 2026-11-16)
+  // 12分・16分は余裕を含んだ値(利用者の申告 2026-11-16)なので、別の余裕は足さない。
+  var MARGIN_DEFAULT = 0;
+  var MARGIN_BY_CARS = { 8: 0, 10: 0 };
   // 東西線は、直通先(東葉高速線・JR総武線)も含めて全列車が10両編成。時刻表データ側に両数10を入れてあるので、判定表は空。
   // (東葉高速線の10両は鉄道ファンのサイトで確認。東西線とJR直通の10両は私の認識で、この時刻表PDFには両数の記載がない)
   var CAR_RULES = [];
@@ -560,8 +561,8 @@
     el('trMode').className = cls; el('trMode').textContent = slowOk ? 'で出発(ゆっくり歩いて間に合う)' : 'で出発(急げば間に合う)';
     el('trInfo').innerHTML = boardRow(a.t, 'lg', now, '');
     el('trLeave').innerHTML =
-      leaveBox('ゆっくり(歩き' + WALK_SLOW + '分+余裕' + a.m + '分・' + carTag(a.t) + ')', a.ls, now, 'ok') +
-      leaveBox('急ぎ(歩き' + WALK_FAST + '分+余裕' + a.m + '分・' + carTag(a.t) + ')', a.lf, now, 'warn');
+      leaveBox('ゆっくり(発車の' + WALK_SLOW + '分前・' + carTag(a.t) + ')', a.ls, now, 'ok') +
+      leaveBox('急ぎ(発車の' + WALK_FAST + '分前・' + carTag(a.t) + ')', a.lf, now, 'warn');
     var nx = '';
     for (i = 1; i < list.length; i++) {
       nx += boardRow(list[i].t, 'sm', now, 'ゆっくり <b>' + hhmmD(Math.floor(list[i].ls / 60000) * 60000, now) + '</b> に出る');
