@@ -325,10 +325,13 @@
   // 30秒ごと: 列車位置は分単位で変わるので十分細かく、Workers無料枠(1日10万回)にも収まる(1日2,880回)
   var TRAIN_INTERVAL = 30 * 1000;
   // 研究室から駅(ホーム)までの歩行時間。利用者の申告(2026-11-10更新): 急ぎ7分、ゆっくり10分。
-  var WALK_FAST = 7;      // 分。急いで歩く場合
-  var WALK_SLOW = 10;     // 分。ゆっくり歩く場合
-  var MARGIN_DEFAULT = 2; // 分。車両数が不明な列車は、申告の1〜2分のうち大きい側(安全側)
-  var MARGIN_BY_CARS = { 8: 1, 10: 2 }; // 分。★仮置き。8両/10両のどちらが長く必要か、実際に合わせて直す
+  // 利用者の申告(2026-11-16): 急ぎ5分30秒、ゆっくり7分。どちらも余裕30秒を含んだ値(10両編成の場合)。
+  var WALK_FAST = 5.5;    // 分。急ぎ(余裕30秒込み)
+  var WALK_SLOW = 7;      // 分。ゆっくり(余裕30秒込み)
+  // 8両編成は上の時間に30秒を足す(利用者の指定)。両数が不明な列車も、安全側として8両と同じ+30秒にする。
+  var MARGIN_DEFAULT = 0.5;
+  var MARGIN_BY_CARS = { 8: 0.5, 10: 0 };
+  function fmtMin(v) { var m = Math.floor(v), sec = Math.round((v - m) * 60); return m + '分' + (sec ? sec + '秒' : ''); }
   // 行き先・種別・「直通先での種別(via)」から車両数を判定する表。上から順に、最初に一致したものを採用。空欄の項目は問わない。
   // via は駅探(東京メトロ・東急の時刻表を載せたサイト)の凡例にある表記: 東急線内各停 / 東急線内急行 / 東急線内通勤特急 /
   //   東急線内急行・相鉄線内特急 / 東急線内急行・相鉄線内各停。
@@ -572,8 +575,8 @@
     el('trMode').className = cls; el('trMode').textContent = slowOk ? 'で出発(ゆっくり歩いて間に合う)' : 'で出発(急げば間に合う)';
     el('trInfo').innerHTML = boardRow(a.t, 'lg', now, '');
     el('trLeave').innerHTML =
-      leaveBox('ゆっくり(歩き' + WALK_SLOW + '分+余裕' + a.m + '分・' + carTag(a.t) + ')', a.ls, now, 'ok') +
-      leaveBox('急ぎ(歩き' + WALK_FAST + '分+余裕' + a.m + '分・' + carTag(a.t) + ')', a.lf, now, 'warn');
+      leaveBox('ゆっくり(発車の' + fmtMin(WALK_SLOW + a.m) + '前・' + carTag(a.t) + ')', a.ls, now, 'ok') +
+      leaveBox('急ぎ(発車の' + fmtMin(WALK_FAST + a.m) + '前・' + carTag(a.t) + ')', a.lf, now, 'warn');
     var nx = '';
     for (i = 1; i < list.length; i++) {
       nx += boardRow(list[i].t, 'sm', now, 'ゆっくり <b>' + hhmmD(Math.floor(list[i].ls / 60000) * 60000, now) + '</b> に出る');
