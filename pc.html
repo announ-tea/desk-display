@@ -103,10 +103,12 @@
   // 徒歩の所要時間(分)。slow=ゆっくり歩く場合、fast=急ぐ場合。
   // 歩行時間は利用者の申告、余裕2分は10両編成向けの仮置き値を全路線に適用(8両の副都心線では1分余分に早い=安全側)
   var WALK = {
-    '西早稲田駅': { slow: 10, fast: 7 },
-    '高田馬場駅': { slow: 17, fast: 13 }
+    '西早稲田駅': { slow: 7, fast: 5.5 },    // 利用者の申告(2026-11-16)。余裕30秒を含む。8両は+30秒(下の FUKU_8CAR_EXTRA)
+    '高田馬場駅': { slow: 16, fast: 12 }      // 利用者の申告(2026-11-16)。余裕を含んだ値なので別の余裕は足さない(MARGIN_MIN = 0)
   };
-  var MARGIN_MIN = 2;   // 分。ホームで待つ余裕(上の理由による)
+  var FUKU_8CAR_EXTRA = 0.5;   // 分。副都心線の8両編成(と両数不明の列車)に足す時間。利用者の指定
+  function fmtMin(v) { var m = Math.floor(v), sec = Math.round((v - m) * 60); return m + '分' + (sec ? sec + '秒' : ''); }
+  var MARGIN_MIN = 0;   // 分。ホームで待つ余裕(上の理由による)
 
   // ---- 表示枠 ----------------------------------------------------------------
   // line色は各社の路線カラー。山手線の黄緑は明るいので文字だけ濃色にする。
@@ -227,7 +229,8 @@ var TIMETABLE_W = { wd: '0517,-,-,8;0533,-,-,8;0546,-,-,8;0557,-,-,8;0603,普,�
         ty = e[1]; sub = ''; cars = 0;
         if (em && b.id === 'fuku_s') { ty = TT_LABEL[em.code] || '各停'; sub = em.code === '各' ? '' : (TT_SUB[em.code] || ''); cars = em.cars; }
         else if (em) { if (TTW_MAP[em.code]) { ty = TTW_MAP[em.code][0]; sub = TTW_MAP[em.code][1]; } cars = em.cars; }   // '-' はAPIの種別のまま
-        marginMs = (MARGIN_BY_CARS[cars] != null ? MARGIN_BY_CARS[cars] : MARGIN_MIN) * 60000;
+        // 西早稲田(副都心線)は歩行時間に余裕30秒が含まれるので余裕は足さず、8両・両数不明のときだけ+30秒。高田馬場は余裕2分。
+        marginMs = (b.group === '西早稲田駅' ? (cars === 10 ? 0 : FUKU_8CAR_EXTRA) : MARGIN_MIN) * 60000;
         dl = (delays && e[3] != null && delays[e[3]] != null) ? delays[e[3]] : null;
         dep = base + e[0] * 60000 + (dl || 0) * 1000;                   // 見込み出発 = 時刻表 + 遅れ
         // 出る時刻は分未満を切り捨てる(安全側。表示の HH:MM と、あと何秒かが食い違わない)
@@ -342,7 +345,7 @@ var TIMETABLE_W = { wd: '0517,-,-,8;0533,-,-,8;0546,-,-,8;0557,-,-,8;0603,普,�
   function setup() {
     var h = '';
     function title(name, col) {
-      return '<div class="sect" style="grid-column:' + col + ';grid-row:1">' + name + '<small>徒歩' + WALK[name].slow + '分/急ぎ' + WALK[name].fast + '分</small></div>';
+      return '<div class="sect" style="grid-column:' + col + ';grid-row:1">' + name + '<small>徒歩' + fmtMin(WALK[name].slow) + '/急ぎ' + fmtMin(WALK[name].fast) + '</small></div>';
     }
     h += title('西早稲田駅', '1') + title('高田馬場駅', '2 / 5');
     BOARDS.forEach(function (b) {
@@ -359,7 +362,7 @@ var TIMETABLE_W = { wd: '0517,-,-,8;0533,-,-,8;0546,-,-,8;0557,-,-,8;0603,普,�
     var now = Date.now(), d = new Date(now);
     document.getElementById('time').innerHTML = p2(d.getHours()) + ':' + p2(d.getMinutes()) + '<span class="sec">:' + p2(d.getSeconds()) + '</span>';
     document.getElementById('date').textContent = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日(' + WD[d.getDay()] + ')' + (isHolidayDate(new Date(now - 4 * 3600000)) ? ' 休日ダイヤ' : ' 平日ダイヤ');
-    document.getElementById('note').textContent = '余裕' + MARGIN_MIN + '分(副都心線8両は' + MARGIN_BY_CARS[8] + '分)';
+    document.getElementById('note').textContent = '歩行時間は余裕込み(西早稲田の8両は+30秒)';
     var cfg = document.getElementById('cfg');
     if (!API_BASE) {
       cfg.style.display = 'flex';
