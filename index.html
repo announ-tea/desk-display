@@ -156,6 +156,29 @@
   #lnInfo{margin-top:2px;font-size:14px;white-space:nowrap;overflow:hidden}
   #status{position:absolute;right:16px;bottom:3px;font-size:10px;color:#8b97a8}
   #credit{position:absolute;left:16px;bottom:3px;font-size:10px;color:#8b97a8}
+
+  /* 道路交通情報モード(電車パネル・運行情報パネルをタップで切り替え) */
+  #trainPanel,#linePanel{position:relative}
+  .tapHint{position:absolute;right:10px;top:4px;font-size:10px;color:#8b97a8;z-index:1000;pointer-events:none}
+  #trainPanel.tm > *,#linePanel.tm > *{display:none}
+  #trainPanel.tm > #tfBox,#linePanel.tm > #tlBox,#trainPanel.tm > .tapHint,#linePanel.tm > .tapHint{display:block}
+  #tfBox,#tlBox{display:none;position:absolute;left:0;top:0;right:0;bottom:0;padding:10px 14px 8px}
+  #tfBox{-webkit-flex-direction:column;flex-direction:column}
+  #trainPanel.tm > #tfBox{display:-webkit-flex;display:flex}
+  #tfTitle{font-size:12px;color:var(--sub);margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:115px}
+  #tfMap{-webkit-flex:1;flex:1;min-height:0;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+  #tfAll{background:#fff;border:1px solid #9aa5b5;border-radius:6px;font-size:12px;padding:3px 9px;color:var(--text);font-family:inherit}
+  #tlBox{padding:12px 16px 8px}
+  #tlHead{font-size:12px;color:var(--sub);letter-spacing:.08em;margin-bottom:4px;padding-right:130px}
+  #tlSum{font-size:13px;line-height:19px;white-space:nowrap;overflow:hidden;margin-bottom:4px}
+  #tlSum b{font-weight:700;margin-left:3px;margin-right:2px}
+  #tlList{position:absolute;left:16px;right:16px;top:78px;bottom:6px;overflow:hidden}
+  .tlRow{height:22px;line-height:22px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tlMk{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .tlCh{display:inline-block;min-width:34px;text-align:center;font-size:11px;font-weight:700;color:#fff;background:#14586b;border-radius:4px;padding:0 4px;line-height:16px;margin-right:6px;vertical-align:middle}
+  .tlCh.rd{background:#6b7280}
+  .tlTx{color:var(--sub);margin-left:6px}
+  .tlMsg{font-size:14px;color:var(--sub);padding-top:8px;white-space:normal}
 </style>
 </head>
 <body>
@@ -182,6 +205,8 @@
       <div class="label">副都心線 運行情報<span id="lnDemo"></span></div>
       <div id="lnDiagram"></div>
       <div id="lnInfo"></div>
+      <div class="tapHint">タップで交通情報⇔電車</div>
+      <div id="tlBox"><div id="tlHead"></div><div id="tlSum"></div><div id="tlList"></div></div>
     </div>
   </div>
   <div id="right">
@@ -207,6 +232,8 @@
       <div id="trInfo">読み込み中…</div>
       <div id="trLeave"></div>
       <div id="trNext"></div>
+      <div class="tapHint">タップで交通情報⇔電車</div>
+      <div id="tfBox"><div id="tfTitle">交通情報(首都高C2内側・横羽・湾岸・横浜北線/北西線、一般道 環七内側・246以南)</div><div id="tfMap"></div></div>
     </div>
   </div>
 </div>
@@ -603,6 +630,147 @@
   window.addEventListener('resize', fit);
   window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
   fit();
+
+  // ---- 道路交通情報モード(TomTom。Worker の /traffic と /traffic/tile/... を使う) ------------------
+  // 電車パネル(右下)と運行情報パネル(左下)のどちらかをタップすると、電車表示 ⇔ 交通情報表示 を切り替える。
+  // 電車側の表示・タイマーはそのまま残し、交通情報モードの間だけ非表示にする(戻すと即座に元の表示)。
+  var TF_ORIGIN = String(TRAIN_API).replace(/^(https?:\/\/[^\/]+).*$/, '$1');   // Workerの根(TRAIN_APIから取り出す)
+  var TF_BBOX = [[35.42, 139.52], [35.78, 139.88]];     // Workerの問い合わせ範囲と同じ [南西, 北東]
+  var TF_DATA_MS = 5 * 60 * 1000;     // 一覧は5分ごと(Worker側は20分キャッシュなので、5分より短くしても情報は増えない)
+  var TF_TILE_MS = 10 * 60 * 1000;    // 地図の渋滞色は10分ごと(Worker側のタイルキャッシュと同じ10分)
+  var TF_COL = { closed: '#c62828', major: '#7f1d1d', moderate: '#e07b00', minor: '#d4b000', other: '#9a8a3a', reg: '#7b3fa0' };
+  var TF_BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  var tfMode = 'train', tfData = null, tfOkAt = null, tfFail = false, tfMap = null, tfLayers = [], tfBucket = 0, tfMoved = false;
+  try { if (localStorage.getItem('deskMode') === 'traffic') { tfMode = 'traffic'; } } catch (e) {}
+
+  function tfEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function tfColor(it) {
+    if (it.kind === 'closed') { return TF_COL.closed; }
+    if (it.kind === 'reg') { return TF_COL.reg; }
+    return TF_COL[it.magnitude] && it.magnitude !== 'closed' ? TF_COL[it.magnitude] : TF_COL.other;
+  }
+  function tfSum(c, label) {
+    return label + ' <span style="color:' + TF_COL.moderate + '">渋滞<b>' + c.jam + '</b></span>' +
+      '<span style="color:' + TF_COL.closed + '">通行止め<b>' + c.closed + '</b></span>' +
+      '<span style="color:' + TF_COL.reg + '">規制<b>' + c.reg + '</b></span>';
+  }
+  function tfHHMM(iso) { var d = new Date(iso); return isNaN(d.getTime()) ? '--:--' : p2(d.getHours()) + ':' + p2(d.getMinutes()); }
+  // 左下パネル: 件数と一覧(はみ出す分は切り捨てる。スクロールしない)
+  function tfRenderList() {
+    var head = document.getElementById('tlHead'), sum = document.getElementById('tlSum'), list = document.getElementById('tlList');
+    var i, it, rows = [], t;
+    if (!tfData) {
+      head.textContent = '道路の状況';
+      sum.innerHTML = '';
+      list.innerHTML = '<div class="tlMsg">' + (tfFail ? '交通情報を取得できません' : '読み込み中…') + '</div>';
+      return;
+    }
+    head.textContent = '道路の状況  ' + tfHHMM(tfData.fetchedAt) + ' 取得';
+    sum.innerHTML = '<div>' + tfSum(tfData.counts.shuto, '首都高') + '</div><div>' + tfSum(tfData.counts.road, '一般道') + '</div>';
+    if (!tfData.items.length) { rows.push('<div class="tlMsg">範囲内に渋滞・規制はありません</div>'); }
+    for (i = 0; i < tfData.items.length; i++) {
+      it = tfData.items[i];
+      t = (it.from || it.to) ? tfEsc(it.from || '?') + '→' + tfEsc(it.to || '?') : '(区間不明)';
+      rows.push('<div class="tlRow"><span class="tlMk" style="background:' + tfColor(it) + '"></span>' +
+        (it.area === 'shuto' ? '<span class="tlCh">' + tfEsc(it.route || '首都高') + '</span>' : '<span class="tlCh rd">一般道</span>') +
+        t + '<span class="tlTx">' + tfEsc(it.desc) + (it.lengthM ? ' ' + (it.lengthM / 1000).toFixed(1) + 'km' : '') + '</span></div>');
+    }
+    list.innerHTML = rows.join('');
+    if (tfFail) { head.innerHTML += ' <span class="bad">交通情報を取得できません(上の時刻の情報)</span>'; }
+    while (list.children.length > 1 && list.scrollHeight > list.clientHeight + 1) { list.removeChild(list.lastChild); }
+  }
+  function tfLoad() {
+    if (!TF_ORIGIN) { tfFail = true; tfRenderList(); return; }
+    fetch(TF_ORIGIN + '/traffic').then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
+      .then(function (d) {
+        if (!d || !d.counts || !d.items) { throw new Error('形式が違います'); }
+        tfData = d; tfFail = false; tfOkAt = new Date(); tfRenderList();
+        if (tfMap && !tfAreaGroup) { tfDrawAreas(); }
+      })
+      .catch(function () { tfFail = true; tfRenderList(); });
+  }
+  // 右下パネル: 地図(最初に交通情報モードにした時に作る)
+  function tfTileUrl(kind) { return TF_ORIGIN + '/traffic/tile/' + kind + '/{z}/{x}/{y}?t=' + tfBucket; }
+  function tfMakeMap() {
+    if (tfMap || typeof L === 'undefined') { return; }
+    tfBucket = Math.floor(new Date().getTime() / TF_TILE_MS);
+    var bb = L.latLngBounds(TF_BBOX);
+    tfMap = L.map('tfMap', { zoomControl: false, attributionControl: true, minZoom: 10, maxZoom: 13, zoomSnap: 0.25,
+      scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false, maxBounds: bb.pad(0.25) });
+    L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
+      minZoom: 10, maxZoom: 13, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>'
+    }).addTo(tfMap);
+    tfMap.attributionControl.addAttribution('交通: © TomTom');
+    var kinds = ['flow', 'incidents'], i;
+    for (i = 0; i < kinds.length; i++) {
+      tfLayers.push(L.tileLayer(tfTileUrl(kinds[i]), { opacity: 0.9, minZoom: 10, maxZoom: 13, maxNativeZoom: 13, bounds: bb,
+        errorTileUrl: TF_BLANK, zIndex: 5 + i }).addTo(tfMap));
+    }
+    tfDrawAreas();
+    var All = L.Control.extend({ options: { position: 'topright' }, onAdd: function () {
+      var b = L.DomUtil.create('button', 'leaflet-bar');
+      b.id = 'tfAll'; b.type = 'button'; b.textContent = '全体';
+      L.DomEvent.disableClickPropagation(b);
+      b.addEventListener('click', function () { tfFitAll(); });
+      return b;
+    } });
+    new All().addTo(tfMap);
+    tfMap.on('movestart', function () { tfMoved = true; });
+    tfFitAll();
+  }
+  function tfFitAll() { if (tfMap) { tfMap.invalidateSize(); tfMap.fitBounds(TF_BBOX, { animate: false, maxZoom: 13 }); } }
+  // 対象範囲の目安線(Workerが返す areas。手で近似した座標なので、ずれの確認用に細い点線で描く)
+  function tfDrawAreas() {
+    var st = { color: '#6b7280', weight: 1.2, dashArray: '4 4', fill: false, interactive: false };
+    var ll = function (a) { var o = [], j; for (j = 0; j < a.length; j++) { o.push([a[j][1], a[j][0]]); } return o; };
+    if (tfAreaGroup) { tfMap.removeLayer(tfAreaGroup); tfAreaGroup = null; }
+    if (!tfData || !tfData.areas) { return; }
+    tfAreaGroup = L.layerGroup().addTo(tfMap);
+    var a = tfData.areas, k;
+    L.polygon(ll(a.core), st).addTo(tfAreaGroup);
+    L.polygon(ll(a.road), st).addTo(tfAreaGroup);
+    for (k in a.corridors) { if (a.corridors.hasOwnProperty(k)) { L.polyline(ll(a.corridors[k]), st).addTo(tfAreaGroup); } }
+  }
+  var tfAreaGroup = null;
+  function tfRefreshTiles() {
+    var b = Math.floor(new Date().getTime() / TF_TILE_MS), i, kinds = ['flow', 'incidents'];
+    if (!tfMap || b === tfBucket) { return; }
+    tfBucket = b;
+    for (i = 0; i < tfLayers.length; i++) { tfLayers[i].setUrl(tfTileUrl(kinds[i])); }
+  }
+  function tfApply() {
+    var on = tfMode === 'traffic';
+    document.getElementById('trainPanel').className = on ? 'panel tm' : 'panel';
+    document.getElementById('linePanel').className = on ? 'panel tm' : 'panel';
+    if (on) {
+      tfMakeMap(); tfRenderList(); tfLoad(); tfRefreshTiles();
+      if (tfMap) { setTimeout(function () { tfMap.invalidateSize(); }, 0); }
+    }
+  }
+  function tfToggle(ev) {
+    var t = ev.target;
+    while (t && t !== ev.currentTarget) {
+      if (t.className && String(t.className).indexOf('leaflet-control') >= 0) { return; }   // 地図の操作部品は無視
+      t = t.parentNode;
+    }
+    if (tfMode === 'traffic' && tfMoved) { tfMoved = false; return; }   // 地図をドラッグした直後のタップは切り替えない
+    tfMode = tfMode === 'traffic' ? 'train' : 'traffic';
+    try { localStorage.setItem('deskMode', tfMode); } catch (e) {}
+    tfApply();
+  }
+  (function () {
+    var ids = ['trainPanel', 'linePanel'], i;
+    for (i = 0; i < ids.length; i++) {
+      var el = document.getElementById(ids[i]);
+      el.addEventListener('click', tfToggle);
+      el.addEventListener('mousedown', function () { tfMoved = false; }, true);
+      el.addEventListener('touchstart', function () { tfMoved = false; }, true);
+    }
+  })();
+  // 交通情報モードの間だけ定期更新する(電車側のタイマーは従来どおり動き続ける)
+  setInterval(function () { if (tfMode === 'traffic') { tfLoad(); } }, TF_DATA_MS);
+  setInterval(function () { if (tfMode === 'traffic') { tfRefreshTiles(); } }, TF_TILE_MS);
+  tfApply();
 
   // ---- 雨雲レーダー(最後に初期化: 地図ライブラリが読み込めなくても他の表示は動かすため) ----
   var map = L.map('map', { zoomControl: false, attributionControl: true, dragging: false,
